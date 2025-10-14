@@ -1,63 +1,61 @@
-from sqlalchemy import Column, String, Text, ARRAY, DateTime, Enum, ForeignKey, Integer, Float
+"""
+Plot model
+"""
+
+from sqlalchemy import Column, String, Text, DateTime, JSON, ForeignKey, ARRAY
 from sqlalchemy.dialects.postgresql import UUID
 from sqlalchemy.orm import relationship
 from sqlalchemy.sql import func
-from pgvector.sqlalchemy import Vector
 import uuid
-from enum import Enum as PyEnum
+from enum import Enum
 
 from app.core.database import Base
 
 
-class PlotStatus(PyEnum):
+class PlotStatus(str, Enum):
     ACTIVE = "active"
     COMPLETED = "completed"
     PAUSED = "paused"
-    ARCHIVED = "archived"
+    ABANDONED = "abandoned"
 
 
 class Plot(Base):
+    """Plot model"""
     __tablename__ = "plots"
-
+    
     id = Column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
     title = Column(String(255), nullable=False)
     description = Column(Text)
-    status = Column(Enum(PlotStatus), nullable=False, default=PlotStatus.ACTIVE)
+    status = Column(String(20), default=PlotStatus.ACTIVE)
+    thematic_tags = Column(ARRAY(String), default=list)
+    color_code = Column(String(7))  # Hex color code
     parent_plot_id = Column(UUID(as_uuid=True), ForeignKey("plots.id"))
-    thematic_tags = Column(ARRAY(String), default=[])
-    color_code = Column(String(7))  # Hex color
     created_at = Column(DateTime(timezone=True), server_default=func.now())
     updated_at = Column(DateTime(timezone=True), server_default=func.now(), onupdate=func.now())
-    embedding = Column(Vector(384))
-
+    created_by = Column(UUID(as_uuid=True))
+    metadata = Column(JSON, default=dict)
+    
     # Relationships
-    parent_plot = relationship("Plot", remote_side=[id], back_populates="subplots")
-    subplots = relationship("Plot", back_populates="parent_plot")
-    events = relationship("Event", back_populates="plot")
-    plot_characters = relationship("PlotCharacter", back_populates="plot")
-    plot_events = relationship("PlotEvent", back_populates="plot")
-
-
-class PlotCharacter(Base):
-    __tablename__ = "plot_characters"
-
-    plot_id = Column(UUID(as_uuid=True), ForeignKey("plots.id"), primary_key=True)
-    character_id = Column(UUID(as_uuid=True), ForeignKey("characters.id"), primary_key=True)
-    role = Column(String(100))
-    importance = Column(Float, default=0.5)
-
-    # Relationships
-    plot = relationship("Plot", back_populates="plot_characters")
-    character = relationship("Character", back_populates="plot_participations")
-
-
-class PlotEvent(Base):
-    __tablename__ = "plot_events"
-
-    plot_id = Column(UUID(as_uuid=True), ForeignKey("plots.id"), primary_key=True)
-    event_id = Column(UUID(as_uuid=True), ForeignKey("events.id"), primary_key=True)
-    order_in_plot = Column(Integer)
-
-    # Relationships
-    plot = relationship("Plot", back_populates="plot_events")
-    event = relationship("Event")
+    parent_plot = relationship("Plot", remote_side=[id], back_populates="sub_plots")
+    sub_plots = relationship("Plot", back_populates="parent_plot", cascade="all, delete-orphan")
+    chapters = relationship("Chapter", back_populates="plot", cascade="all, delete-orphan")
+    events = relationship("Event", back_populates="plot", cascade="all, delete-orphan")
+    
+    def __repr__(self):
+        return f"<Plot(id={self.id}, title='{self.title}', status='{self.status}')>"
+    
+    def to_dict(self):
+        """Convert to dictionary"""
+        return {
+            "id": str(self.id),
+            "title": self.title,
+            "description": self.description,
+            "status": self.status,
+            "thematic_tags": self.thematic_tags or [],
+            "color_code": self.color_code,
+            "parent_plot_id": str(self.parent_plot_id) if self.parent_plot_id else None,
+            "created_at": self.created_at.isoformat() if self.created_at else None,
+            "updated_at": self.updated_at.isoformat() if self.updated_at else None,
+            "created_by": str(self.created_by) if self.created_by else None,
+            "metadata": self.metadata or {}
+        }

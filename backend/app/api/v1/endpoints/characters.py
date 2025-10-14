@@ -1,3 +1,7 @@
+"""
+Character management endpoints
+"""
+
 from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import select, and_, or_
@@ -7,11 +11,8 @@ import uuid
 
 from app.core.database import get_db
 from app.models.character import Character, CharacterRelationship
-from app.schemas.character import (
-    CharacterCreate, CharacterUpdate, CharacterResponse, 
-    CharacterRelationshipCreate, CharacterRelationshipResponse
-)
-from app.core.ai_manager import AIManager
+from app.schemas.character import CharacterCreate, CharacterUpdate, CharacterResponse, CharacterRelationshipCreate, CharacterRelationshipResponse
+from app.core.ai import AIProvider
 
 router = APIRouter()
 
@@ -20,30 +21,26 @@ router = APIRouter()
 async def get_characters(
     skip: int = Query(0, ge=0),
     limit: int = Query(100, ge=1, le=1000),
-    role: Optional[str] = None,
     search: Optional[str] = None,
     db: AsyncSession = Depends(get_db)
 ):
-    """Get all characters with optional filtering"""
-    stmt = select(Character)
-    
-    if role:
-        stmt = stmt.where(Character.role == role)
+    """Get all characters with optional search"""
+    query = select(Character).options(selectinload(Character.relationships_as_a), selectinload(Character.relationships_as_b))
     
     if search:
-        stmt = stmt.where(
+        query = query.where(
             or_(
                 Character.name.ilike(f"%{search}%"),
-                Character.description.ilike(f"%{search}%"),
-                Character.personality.ilike(f"%{search}%")
+                Character.description.ilike(f"%{search}%")
             )
         )
     
-    stmt = stmt.offset(skip).limit(limit)
-    result = await db.execute(stmt)
+    query = query.offset(skip).limit(limit).order_by(Character.name)
+    
+    result = await db.execute(query)
     characters = result.scalars().all()
     
-    return characters
+    return [CharacterResponse.from_orm(character) for character in characters]
 
 
 @router.get("/{character_id}", response_model=CharacterResponse)
@@ -52,52 +49,57 @@ async def get_character(
     db: AsyncSession = Depends(get_db)
 ):
     """Get a specific character by ID"""
-    stmt = select(Character).where(Character.id == character_id)
-    result = await db.execute(stmt)
+    query = select(Character).options(
+        selectinload(Character.relationships_as_a),
+        selectinload(Character.relationships_as_b),
+        selectinload(Character.event_participations)
+    ).where(Character.id == character_id)
+    
+    result = await db.execute(query)
     character = result.scalar_one_or_none()
     
     if not character:
         raise HTTPException(status_code=404, detail="Character not found")
     
-    return character
+    return CharacterResponse.from_orm(character)
 
 
 @router.post("/", response_model=CharacterResponse)
 async def create_character(
-    character: CharacterCreate,
+    character_data: CharacterCreate,
     db: AsyncSession = Depends(get_db)
 ):
     """Create a new character"""
-    db_character = Character(**character.dict())
-    db.add(db_character)
+    character = Character(**character_data.dict())
+    db.add(character)
     await db.commit()
-    await db.refresh(db_character)
+    await db.refresh(character)
     
-    return db_character
+    return CharacterResponse.from_orm(character)
 
 
 @router.put("/{character_id}", response_model=CharacterResponse)
 async def update_character(
     character_id: uuid.UUID,
-    character: CharacterUpdate,
+    character_data: CharacterUpdate,
     db: AsyncSession = Depends(get_db)
 ):
     """Update a character"""
-    stmt = select(Character).where(Character.id == character_id)
-    result = await db.execute(stmt)
-    db_character = result.scalar_one_or_none()
+    query = select(Character).where(Character.id == character_id)
+    result = await db.execute(query)
+    character = result.scalar_one_or_none()
     
-    if not db_character:
+    if not character:
         raise HTTPException(status_code=404, detail="Character not found")
     
-    update_data = character.dict(exclude_unset=True)
+    update_data = character_data.dict(exclude_unset=True)
     for field, value in update_data.items():
-        setattr(db_character, field, value)
+        setattr(character, field, value)
     
     await db.commit()
-    await db.refresh(db_character)
+    await db.refresh(character)
     
-    return db_character
+    return CharacterResponse.from_orm(character)
 
 
 @router.delete("/{character_id}")
@@ -106,8 +108,8 @@ async def delete_character(
     db: AsyncSession = Depends(get_db)
 ):
     """Delete a character"""
-    stmt = select(Character).where(Character.id == character_id)
-    result = await db.execute(stmt)
+    query = select(Character).where(Character.id == character_id)
+    result = await db.execute(query)
     character = result.scalar_one_or_none()
     
     if not character:
@@ -125,49 +127,78 @@ async def get_character_relationships(
     db: AsyncSession = Depends(get_db)
 ):
     """Get all relationships for a character"""
-    stmt = select(CharacterRelationship).where(
+    query = select(CharacterRelationship).options(
+        selectinload(CharacterRelationship.character_a),
+        selectinload(CharacterRelationship.character_b)
+    ).where(
         or_(
             CharacterRelationship.character_a_id == character_id,
             CharacterRelationship.character_b_id == character_id
         )
-    ).options(
-        selectinload(CharacterRelationship.character_a),
-        selectinload(CharacterRelationship.character_b)
     )
     
-    result = await db.execute(stmt)
+    result = await db.execute(query)
     relationships = result.scalars().all()
     
-    return relationships
+    return [CharacterRelationshipResponse.from_orm(rel) for rel in relationships]
 
 
 @router.post("/{character_id}/relationships", response_model=CharacterRelationshipResponse)
 async def create_character_relationship(
     character_id: uuid.UUID,
-    relationship: CharacterRelationshipCreate,
+    relationship_data: CharacterRelationshipCreate,
     db: AsyncSession = Depends(get_db)
 ):
-    """Create a relationship between two characters"""
-    # Verify both characters exist
-    stmt_a = select(Character).where(Character.id == character_id)
-    stmt_b = select(Character).where(Character.id == relationship.character_b_id)
+    """Create a relationship between characters"""
+    # Ensure character_a_id is the smaller UUID for consistency
+    char_a_id = min(character_id, relationship_data.character_b_id)
+    char_b_id = max(character_id, relationship_data.character_b_id)
     
-    result_a = await db.execute(stmt_a)
-    result_b = await db.execute(stmt_b)
-    
-    if not result_a.scalar_one_or_none():
-        raise HTTPException(status_code=404, detail="Character A not found")
-    if not result_b.scalar_one_or_none():
-        raise HTTPException(status_code=404, detail="Character B not found")
-    
-    db_relationship = CharacterRelationship(
-        character_a_id=character_id,
-        character_b_id=relationship.character_b_id,
-        **relationship.dict(exclude={"character_b_id"})
+    relationship = CharacterRelationship(
+        character_a_id=char_a_id,
+        character_b_id=char_b_id,
+        **relationship_data.dict(exclude={"character_b_id"})
     )
     
-    db.add(db_relationship)
+    db.add(relationship)
     await db.commit()
-    await db.refresh(db_relationship)
+    await db.refresh(relationship)
     
-    return db_relationship
+    return CharacterRelationshipResponse.from_orm(relationship)
+
+
+@router.post("/{character_id}/ai-suggestions")
+async def get_ai_suggestions(
+    character_id: uuid.UUID,
+    suggestion_type: str = Query("all", regex="^(all|personality|motivations|relationships)$"),
+    db: AsyncSession = Depends(get_db)
+):
+    """Get AI suggestions for character development"""
+    ai_provider = AIProvider.get_instance()
+    
+    if not ai_provider.is_available():
+        raise HTTPException(status_code=503, detail="AI features not available")
+    
+    # Get character data
+    query = select(Character).where(Character.id == character_id)
+    result = await db.execute(query)
+    character = result.scalar_one_or_none()
+    
+    if not character:
+        raise HTTPException(status_code=404, detail="Character not found")
+    
+    suggestions = {}
+    
+    if suggestion_type in ["all", "personality"]:
+        prompt = f"Suggest personality traits for this character: {character.name}. Description: {character.description or 'No description provided'}"
+        suggestions["personality"] = await ai_provider.generate_text(prompt, max_tokens=200)
+    
+    if suggestion_type in ["all", "motivations"]:
+        prompt = f"Suggest motivations and goals for this character: {character.name}. Background: {character.background or 'No background provided'}"
+        suggestions["motivations"] = await ai_provider.generate_text(prompt, max_tokens=200)
+    
+    if suggestion_type in ["all", "relationships"]:
+        prompt = f"Suggest potential relationships for this character: {character.name}. Current relationships: {len(character.relationships_as_a + character.relationships_as_b)}"
+        suggestions["relationships"] = await ai_provider.generate_text(prompt, max_tokens=200)
+    
+    return suggestions
