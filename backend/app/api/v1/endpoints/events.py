@@ -50,7 +50,7 @@ async def get_events(
     result = await db.execute(query)
     events = result.scalars().all()
     
-    return [EventResponse.from_orm(event) for event in events]
+    return [EventResponse.model_validate(event) for event in events]
 
 
 @router.get("/{event_id}", response_model=EventResponse)
@@ -72,7 +72,7 @@ async def get_event(
     if not event:
         raise HTTPException(status_code=404, detail="Event not found")
     
-    return EventResponse.from_orm(event)
+    return EventResponse.model_validate(event)
 
 
 @router.post("/", response_model=EventResponse)
@@ -86,7 +86,7 @@ async def create_event(
     await db.commit()
     await db.refresh(event)
     
-    return EventResponse.from_orm(event)
+    return EventResponse.model_validate(event)
 
 
 @router.put("/{event_id}", response_model=EventResponse)
@@ -110,7 +110,7 @@ async def update_event(
     await db.commit()
     await db.refresh(event)
     
-    return EventResponse.from_orm(event)
+    return EventResponse.model_validate(event)
 
 
 @router.delete("/{event_id}")

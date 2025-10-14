@@ -400,9 +400,11 @@ Check story continuity and suggest fixes.
 **Request Body:**
 ```json
 {
-  "characters": [...],
-  "events": [...],
-  "timeline": [...]
+  "story_context": {
+    "characters": [...],
+    "events": [...],
+    "timeline": [...]
+  }
 }
 ```
 

@@ -1,6 +1,6 @@
 'use client'
 
-import { createContext, useContext, useEffect, useState, useCallback } from 'react'
+import { createContext, useContext, useEffect, useState, ReactNode } from 'react'
 
 interface WebSocketContextType {
   socket: WebSocket | null
@@ -11,7 +11,11 @@ interface WebSocketContextType {
 
 const WebSocketContext = createContext<WebSocketContextType | undefined>(undefined)
 
-export function WebSocketProvider({ children }: { children: React.ReactNode }) {
+interface WebSocketProviderProps {
+  children: ReactNode
+}
+
+export function WebSocketProvider({ children }: WebSocketProviderProps) {
   const [socket, setSocket] = useState<WebSocket | null>(null)
   const [isConnected, setIsConnected] = useState(false)
 
@@ -20,13 +24,13 @@ export function WebSocketProvider({ children }: { children: React.ReactNode }) {
     const ws = new WebSocket(wsUrl)
 
     ws.onopen = () => {
-      console.log('WebSocket connected')
       setIsConnected(true)
+      console.log('WebSocket connected')
     }
 
     ws.onclose = () => {
-      console.log('WebSocket disconnected')
       setIsConnected(false)
+      console.log('WebSocket disconnected')
     }
 
     ws.onerror = (error) => {
@@ -36,22 +40,8 @@ export function WebSocketProvider({ children }: { children: React.ReactNode }) {
     ws.onmessage = (event) => {
       try {
         const message = JSON.parse(event.data)
-        console.log('WebSocket message:', message)
-        
-        // Handle different message types
-        switch (message.type) {
-          case 'entity_update':
-            // Handle entity updates
-            break
-          case 'timeline_update':
-            // Handle timeline updates
-            break
-          case 'ai_suggestion':
-            // Handle AI suggestions
-            break
-          default:
-            console.log('Unknown message type:', message.type)
-        }
+        console.log('WebSocket message received:', message)
+        // Handle different message types here
       } catch (error) {
         console.error('Error parsing WebSocket message:', error)
       }
@@ -64,18 +54,18 @@ export function WebSocketProvider({ children }: { children: React.ReactNode }) {
     }
   }, [])
 
-  const sendMessage = useCallback((message: any) => {
-    if (socket && socket.readyState === WebSocket.OPEN) {
+  const sendMessage = (message: any) => {
+    if (socket && isConnected) {
       socket.send(JSON.stringify(message))
     }
-  }, [socket])
+  }
 
-  const subscribe = useCallback((entityTypes: string[]) => {
+  const subscribe = (entityTypes: string[]) => {
     sendMessage({
       type: 'subscribe',
       entity_types: entityTypes
     })
-  }, [sendMessage])
+  }
 
   return (
     <WebSocketContext.Provider value={{ socket, isConnected, sendMessage, subscribe }}>

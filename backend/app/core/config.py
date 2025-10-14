@@ -35,7 +35,10 @@ class Settings(BaseSettings):
     OPENAI_API_KEY: Optional[str] = None
     ANTHROPIC_API_KEY: Optional[str] = None
     LOCALAI_URL: Optional[str] = None
-    AI_PROVIDER: str = "openai"  # openai, anthropic, localai, none
+    LOCALAI_BASE_URL: Optional[str] = None
+    OLLAMA_BASE_URL: Optional[str] = None
+    AI_PROVIDER: str = "openai"  # openai, anthropic, localai, ollama, none
+    AI_CACHE_TTL: int = 3600  # 1 hour
     
     # File storage settings
     UPLOAD_DIR: str = "data/uploads"

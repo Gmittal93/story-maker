@@ -48,7 +48,7 @@ async def get_chapters(
     result = await db.execute(query)
     chapters = result.scalars().all()
     
-    return [ChapterResponse.from_orm(chapter) for chapter in chapters]
+    return [ChapterResponse.model_validate(chapter) for chapter in chapters]
 
 
 @router.get("/{chapter_id}", response_model=ChapterResponse)
@@ -69,7 +69,7 @@ async def get_chapter(
     if not chapter:
         raise HTTPException(status_code=404, detail="Chapter not found")
     
-    return ChapterResponse.from_orm(chapter)
+    return ChapterResponse.model_validate(chapter)
 
 
 @router.post("/", response_model=ChapterResponse)
@@ -83,7 +83,7 @@ async def create_chapter(
     await db.commit()
     await db.refresh(chapter)
     
-    return ChapterResponse.from_orm(chapter)
+    return ChapterResponse.model_validate(chapter)
 
 
 @router.put("/{chapter_id}", response_model=ChapterResponse)
@@ -107,7 +107,7 @@ async def update_chapter(
     await db.commit()
     await db.refresh(chapter)
     
-    return ChapterResponse.from_orm(chapter)
+    return ChapterResponse.model_validate(chapter)
 
 
 @router.delete("/{chapter_id}")
@@ -162,7 +162,7 @@ async def get_chapter_subsections(
     result = await db.execute(query)
     subsections = result.scalars().all()
     
-    return [SubsectionResponse.from_orm(subsection) for subsection in subsections]
+    return [SubsectionResponse.model_validate(subsection) for subsection in subsections]
 
 
 @router.post("/{chapter_id}/subsections", response_model=SubsectionResponse)
@@ -181,7 +181,7 @@ async def create_subsection(
     await db.commit()
     await db.refresh(subsection)
     
-    return SubsectionResponse.from_orm(subsection)
+    return SubsectionResponse.model_validate(subsection)
 
 
 @router.put("/subsections/{subsection_id}", response_model=SubsectionResponse)
@@ -205,7 +205,7 @@ async def update_subsection(
     await db.commit()
     await db.refresh(subsection)
     
-    return SubsectionResponse.from_orm(subsection)
+    return SubsectionResponse.model_validate(subsection)
 
 
 @router.delete("/subsections/{subsection_id}")

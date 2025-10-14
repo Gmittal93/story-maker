@@ -52,6 +52,8 @@ A comprehensive, self-hostable web application for authors that integrates world
 ### Prerequisites
 - Docker and Docker Compose
 - Git
+- Python 3.11+ (for development)
+- Node.js 18+ (for development)
 
 ### Installation
 
@@ -65,6 +67,7 @@ A comprehensive, self-hostable web application for authors that integrates world
    ```bash
    cp .env.example .env
    # Edit .env with your configuration
+   # Set your AI API keys for AI features
    ```
 
 3. **Start the application**

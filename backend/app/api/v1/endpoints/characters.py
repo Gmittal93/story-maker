@@ -40,7 +40,7 @@ async def get_characters(
     result = await db.execute(query)
     characters = result.scalars().all()
     
-    return [CharacterResponse.from_orm(character) for character in characters]
+    return [CharacterResponse.model_validate(character) for character in characters]
 
 
 @router.get("/{character_id}", response_model=CharacterResponse)
@@ -61,7 +61,7 @@ async def get_character(
     if not character:
         raise HTTPException(status_code=404, detail="Character not found")
     
-    return CharacterResponse.from_orm(character)
+    return CharacterResponse.model_validate(character)
 
 
 @router.post("/", response_model=CharacterResponse)
@@ -75,7 +75,7 @@ async def create_character(
     await db.commit()
     await db.refresh(character)
     
-    return CharacterResponse.from_orm(character)
+    return CharacterResponse.model_validate(character)
 
 
 @router.put("/{character_id}", response_model=CharacterResponse)
@@ -99,7 +99,7 @@ async def update_character(
     await db.commit()
     await db.refresh(character)
     
-    return CharacterResponse.from_orm(character)
+    return CharacterResponse.model_validate(character)
 
 
 @router.delete("/{character_id}")
@@ -140,7 +140,7 @@ async def get_character_relationships(
     result = await db.execute(query)
     relationships = result.scalars().all()
     
-    return [CharacterRelationshipResponse.from_orm(rel) for rel in relationships]
+    return [CharacterRelationshipResponse.model_validate(rel) for rel in relationships]
 
 
 @router.post("/{character_id}/relationships", response_model=CharacterRelationshipResponse)
@@ -164,7 +164,7 @@ async def create_character_relationship(
     await db.commit()
     await db.refresh(relationship)
     
-    return CharacterRelationshipResponse.from_orm(relationship)
+    return CharacterRelationshipResponse.model_validate(relationship)
 
 
 @router.post("/{character_id}/ai-suggestions")
