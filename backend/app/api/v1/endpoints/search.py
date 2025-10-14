@@ -1,21 +1,16 @@
 """
-Search endpoints for semantic and lexical search
+Enhanced search endpoints with multiple embedding models and content indexing
 """
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy import select, text, or_
-from typing import List, Optional
+from typing import List, Optional, Dict, Any
 import uuid
 
 from app.core.database import get_db
-from app.core.ai import AIProvider
+from app.core.search_engine import EmbeddingModel
+from app.services.search_service import search_service
 from app.schemas.search import SearchRequest, SearchResponse
-from app.models.character import Character
-from app.models.event import Event
-from app.models.chapter import Chapter
-from app.models.plot import Plot
-from app.models.place import Place
 
 router = APIRouter()
 
@@ -23,84 +18,34 @@ router = APIRouter()
 @router.post("/semantic", response_model=List[SearchResponse])
 async def semantic_search(
     search_request: SearchRequest,
+    model: EmbeddingModel = Query(EmbeddingModel.SENTENCE_TRANSFORMERS),
     db: AsyncSession = Depends(get_db)
 ):
-    """Perform semantic search using pgvector"""
-    ai_provider = AIProvider.get_instance()
-    
-    if not ai_provider.is_available():
-        raise HTTPException(status_code=503, detail="AI features not available")
-    
-    # Generate embedding for the search query
-    embeddings = await ai_provider.generate_embeddings([search_request.query])
-    query_embedding = embeddings[0]
-    
-    # Convert to PostgreSQL array format
-    embedding_str = "[" + ",".join(map(str, query_embedding)) + "]"
-    
-    results = []
-    
-    # Search in each entity type if specified
-    entity_types = search_request.entity_types or ["character", "event", "chapter", "plot", "place"]
-    
-    if "character" in entity_types:
-        query = text("""
-            SELECT c.*, 
-                   (c.embedding <=> :embedding) as distance
-            FROM characters c
-            JOIN entity_embeddings e ON e.entity_id = c.id AND e.entity_type = 'character'
-            WHERE e.embedding <=> :embedding < :threshold
-            ORDER BY distance
-            LIMIT :limit
-        """)
+    """Perform semantic search using specified embedding model"""
+    try:
+        results = await search_service.search(
+            query=search_request.query,
+            entity_types=search_request.entity_types,
+            search_type="semantic",
+            limit=search_request.limit or 10,
+            db=db
+        )
         
-        result = await db.execute(query, {
-            "embedding": embedding_str,
-            "threshold": search_request.similarity_threshold or 0.7,
-            "limit": search_request.limit or 10
-        })
+        # Convert SearchResult to SearchResponse
+        return [
+            SearchResponse(
+                entity_type=result.entity_type,
+                entity_id=result.entity_id,
+                title=result.title,
+                content=result.content,
+                similarity_score=result.similarity_score,
+                metadata=result.metadata
+            )
+            for result in results
+        ]
         
-        for row in result.fetchall():
-            results.append(SearchResponse(
-                entity_type="character",
-                entity_id=str(row.id),
-                title=row.name,
-                content=row.description or "",
-                similarity_score=1 - row.distance,
-                metadata=row.metadata or {}
-            ))
-    
-    if "event" in entity_types:
-        query = text("""
-            SELECT e.*, 
-                   (emb.embedding <=> :embedding) as distance
-            FROM events e
-            JOIN entity_embeddings emb ON emb.entity_id = e.id AND emb.entity_type = 'event'
-            WHERE emb.embedding <=> :embedding < :threshold
-            ORDER BY distance
-            LIMIT :limit
-        """)
-        
-        result = await db.execute(query, {
-            "embedding": embedding_str,
-            "threshold": search_request.similarity_threshold or 0.7,
-            "limit": search_request.limit or 10
-        })
-        
-        for row in result.fetchall():
-            results.append(SearchResponse(
-                entity_type="event",
-                entity_id=str(row.id),
-                title=row.title,
-                content=row.summary or row.description or "",
-                similarity_score=1 - row.distance,
-                metadata=row.metadata or {}
-            ))
-    
-    # Sort results by similarity score
-    results.sort(key=lambda x: x.similarity_score, reverse=True)
-    
-    return results[:search_request.limit or 10]
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=f"Semantic search failed: {str(e)}")
 
 
 @router.post("/lexical", response_model=List[SearchResponse])
@@ -109,119 +54,30 @@ async def lexical_search(
     db: AsyncSession = Depends(get_db)
 ):
     """Perform lexical search using PostgreSQL full-text search"""
-    results = []
-    entity_types = search_request.entity_types or ["character", "event", "chapter", "plot", "place"]
-    
-    if "character" in entity_types:
-        query = select(Character).where(
-            or_(
-                Character.name.ilike(f"%{search_request.query}%"),
-                Character.description.ilike(f"%{search_request.query}%"),
-                Character.background.ilike(f"%{search_request.query}%")
+    try:
+        results = await search_service.search(
+            query=search_request.query,
+            entity_types=search_request.entity_types,
+            search_type="lexical",
+            limit=search_request.limit or 10,
+            db=db
+        )
+        
+        # Convert SearchResult to SearchResponse
+        return [
+            SearchResponse(
+                entity_type=result.entity_type,
+                entity_id=result.entity_id,
+                title=result.title,
+                content=result.content,
+                similarity_score=result.similarity_score,
+                metadata=result.metadata
             )
-        ).limit(search_request.limit or 10)
+            for result in results
+        ]
         
-        result = await db.execute(query)
-        characters = result.scalars().all()
-        
-        for character in characters:
-            results.append(SearchResponse(
-                entity_type="character",
-                entity_id=str(character.id),
-                title=character.name,
-                content=character.description or "",
-                similarity_score=1.0,  # Lexical search doesn't provide similarity scores
-                metadata=character.metadata or {}
-            ))
-    
-    if "event" in entity_types:
-        query = select(Event).where(
-            or_(
-                Event.title.ilike(f"%{search_request.query}%"),
-                Event.summary.ilike(f"%{search_request.query}%"),
-                Event.description.ilike(f"%{search_request.query}%")
-            )
-        ).limit(search_request.limit or 10)
-        
-        result = await db.execute(query)
-        events = result.scalars().all()
-        
-        for event in events:
-            results.append(SearchResponse(
-                entity_type="event",
-                entity_id=str(event.id),
-                title=event.title,
-                content=event.summary or event.description or "",
-                similarity_score=1.0,
-                metadata=event.metadata or {}
-            ))
-    
-    if "chapter" in entity_types:
-        query = select(Chapter).where(
-            or_(
-                Chapter.title.ilike(f"%{search_request.query}%"),
-                Chapter.summary.ilike(f"%{search_request.query}%"),
-                Chapter.draft_text.ilike(f"%{search_request.query}%")
-            )
-        ).limit(search_request.limit or 10)
-        
-        result = await db.execute(query)
-        chapters = result.scalars().all()
-        
-        for chapter in chapters:
-            results.append(SearchResponse(
-                entity_type="chapter",
-                entity_id=str(chapter.id),
-                title=chapter.title,
-                content=chapter.summary or chapter.draft_text or "",
-                similarity_score=1.0,
-                metadata=chapter.metadata or {}
-            ))
-    
-    if "plot" in entity_types:
-        query = select(Plot).where(
-            or_(
-                Plot.title.ilike(f"%{search_request.query}%"),
-                Plot.description.ilike(f"%{search_request.query}%")
-            )
-        ).limit(search_request.limit or 10)
-        
-        result = await db.execute(query)
-        plots = result.scalars().all()
-        
-        for plot in plots:
-            results.append(SearchResponse(
-                entity_type="plot",
-                entity_id=str(plot.id),
-                title=plot.title,
-                content=plot.description or "",
-                similarity_score=1.0,
-                metadata=plot.metadata or {}
-            ))
-    
-    if "place" in entity_types:
-        query = select(Place).where(
-            or_(
-                Place.name.ilike(f"%{search_request.query}%"),
-                Place.description.ilike(f"%{search_request.query}%"),
-                Place.geography.ilike(f"%{search_request.query}%")
-            )
-        ).limit(search_request.limit or 10)
-        
-        result = await db.execute(query)
-        places = result.scalars().all()
-        
-        for place in places:
-            results.append(SearchResponse(
-                entity_type="place",
-                entity_id=str(place.id),
-                title=place.name,
-                content=place.description or "",
-                similarity_score=1.0,
-                metadata=place.metadata or {}
-            ))
-    
-    return results[:search_request.limit or 10]
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=f"Lexical search failed: {str(e)}")
 
 
 @router.post("/hybrid", response_model=List[SearchResponse])
@@ -230,29 +86,162 @@ async def hybrid_search(
     db: AsyncSession = Depends(get_db)
 ):
     """Perform hybrid search combining semantic and lexical search"""
-    # Get semantic results
-    semantic_results = await semantic_search(search_request, db)
-    
-    # Get lexical results
-    lexical_results = await lexical_search(search_request, db)
-    
-    # Combine and deduplicate results
-    combined_results = {}
-    
-    # Add semantic results with higher weight
-    for result in semantic_results:
-        key = f"{result.entity_type}:{result.entity_id}"
-        combined_results[key] = result
-        combined_results[key].similarity_score *= 1.2  # Boost semantic results
-    
-    # Add lexical results (don't override semantic results)
-    for result in lexical_results:
-        key = f"{result.entity_type}:{result.entity_id}"
-        if key not in combined_results:
-            combined_results[key] = result
-    
-    # Sort by similarity score
-    final_results = list(combined_results.values())
-    final_results.sort(key=lambda x: x.similarity_score, reverse=True)
-    
-    return final_results[:search_request.limit or 10]
+    try:
+        results = await search_service.search(
+            query=search_request.query,
+            entity_types=search_request.entity_types,
+            search_type="hybrid",
+            limit=search_request.limit or 10,
+            db=db
+        )
+        
+        # Convert SearchResult to SearchResponse
+        return [
+            SearchResponse(
+                entity_type=result.entity_type,
+                entity_id=result.entity_id,
+                title=result.title,
+                content=result.content,
+                similarity_score=result.similarity_score,
+                metadata=result.metadata
+            )
+            for result in results
+        ]
+        
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=f"Hybrid search failed: {str(e)}")
+
+
+@router.post("/advanced", response_model=List[SearchResponse])
+async def advanced_search(
+    search_request: SearchRequest,
+    filters: Dict[str, Any] = None,
+    search_type: str = Query("hybrid", regex="^(semantic|lexical|hybrid)$"),
+    db: AsyncSession = Depends(get_db)
+):
+    """Perform advanced search with filters and multiple search types"""
+    try:
+        results = await search_service.search(
+            query=search_request.query,
+            entity_types=search_request.entity_types,
+            search_type=search_type,
+            filters=filters or {},
+            limit=search_request.limit or 10,
+            db=db
+        )
+        
+        # Convert SearchResult to SearchResponse
+        return [
+            SearchResponse(
+                entity_type=result.entity_type,
+                entity_id=result.entity_id,
+                title=result.title,
+                content=result.content,
+                similarity_score=result.similarity_score,
+                metadata=result.metadata
+            )
+            for result in results
+        ]
+        
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=f"Advanced search failed: {str(e)}")
+
+
+@router.get("/suggestions")
+async def get_search_suggestions(
+    query: str = Query(..., min_length=1),
+    limit: int = Query(5, ge=1, le=20),
+    db: AsyncSession = Depends(get_db)
+):
+    """Get search suggestions based on partial query"""
+    try:
+        suggestions = await search_service.get_search_suggestions(
+            partial_query=query,
+            limit=limit,
+            db=db
+        )
+        
+        return {"suggestions": suggestions}
+        
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=f"Failed to get suggestions: {str(e)}")
+
+
+@router.post("/index")
+async def index_content(
+    entity_type: str = Query(..., regex="^(character|event|chapter|plot|place)$"),
+    entity_id: str = Query(...),
+    content: str = Query(...),
+    db: AsyncSession = Depends(get_db)
+):
+    """Manually index content for search"""
+    try:
+        await search_service.index_entity(entity_type, entity_id, content, db)
+        return {"message": f"Content indexed for {entity_type}:{entity_id}"}
+        
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=f"Indexing failed: {str(e)}")
+
+
+@router.post("/reindex")
+async def reindex_all_content(
+    db: AsyncSession = Depends(get_db)
+):
+    """Reindex all content in the database"""
+    try:
+        result = await search_service.reindex_all_content(db)
+        return result
+        
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=f"Reindexing failed: {str(e)}")
+
+
+@router.get("/analytics")
+async def get_search_analytics(
+    time_period: str = Query("7d", regex="^(1d|7d|30d|90d)$"),
+    db: AsyncSession = Depends(get_db)
+):
+    """Get search analytics and insights"""
+    try:
+        analytics = await search_service.get_search_analytics(
+            time_period=time_period,
+            db=db
+        )
+        return analytics
+        
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=f"Failed to get analytics: {str(e)}")
+
+
+@router.get("/models")
+async def get_available_models():
+    """Get available embedding models"""
+    return {
+        "available_models": [
+            {
+                "name": "sentence-transformers",
+                "description": "Local sentence transformers model (all-MiniLM-L6-v2)",
+                "dimensions": 384,
+                "type": "local"
+            },
+            {
+                "name": "openai-ada-002",
+                "description": "OpenAI text-embedding-ada-002",
+                "dimensions": 1536,
+                "type": "api"
+            },
+            {
+                "name": "openai-3-small",
+                "description": "OpenAI text-embedding-3-small",
+                "dimensions": 1536,
+                "type": "api"
+            },
+            {
+                "name": "snowflake-arctic",
+                "description": "Snowflake Arctic embeddings (coming soon)",
+                "dimensions": "TBD",
+                "type": "api"
+            }
+        ],
+        "default_model": "sentence-transformers"
+    }
