@@ -51,7 +51,7 @@ async def get_places(
     result = await db.execute(query)
     places = result.scalars().all()
     
-    return [PlaceResponse.from_orm(place) for place in places]
+    return [PlaceResponse.model_validate(place) for place in places]
 
 
 @router.get("/{place_id}", response_model=PlaceResponse)
@@ -71,7 +71,7 @@ async def get_place(
     if not place:
         raise HTTPException(status_code=404, detail="Place not found")
     
-    return PlaceResponse.from_orm(place)
+    return PlaceResponse.model_validate(place)
 
 
 @router.post("/", response_model=PlaceResponse)
@@ -85,7 +85,7 @@ async def create_place(
     await db.commit()
     await db.refresh(place)
     
-    return PlaceResponse.from_orm(place)
+    return PlaceResponse.model_validate(place)
 
 
 @router.put("/{place_id}", response_model=PlaceResponse)
@@ -109,7 +109,7 @@ async def update_place(
     await db.commit()
     await db.refresh(place)
     
-    return PlaceResponse.from_orm(place)
+    return PlaceResponse.model_validate(place)
 
 
 @router.delete("/{place_id}")

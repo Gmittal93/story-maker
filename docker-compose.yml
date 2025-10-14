@@ -45,6 +45,10 @@ services:
       - OPENAI_API_KEY=${OPENAI_API_KEY:-}
       - ANTHROPIC_API_KEY=${ANTHROPIC_API_KEY:-}
       - LOCALAI_URL=${LOCALAI_URL:-}
+      - LOCALAI_BASE_URL=${LOCALAI_BASE_URL:-}
+      - OLLAMA_BASE_URL=${OLLAMA_BASE_URL:-}
+      - AI_PROVIDER=${AI_PROVIDER:-openai}
+      - AI_CACHE_TTL=${AI_CACHE_TTL:-3600}
     volumes:
       - ./backend:/app
       - story_data:/app/data
@@ -62,6 +66,7 @@ services:
       - "3000:3000"
     environment:
       - NEXT_PUBLIC_API_URL=http://localhost:8000
+      - NEXT_PUBLIC_WS_URL=ws://localhost:8000/ws
     volumes:
       - ./frontend:/app
       - /app/node_modules

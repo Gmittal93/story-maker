@@ -52,7 +52,7 @@ async def get_plots(
     result = await db.execute(query)
     plots = result.scalars().all()
     
-    return [PlotResponse.from_orm(plot) for plot in plots]
+    return [PlotResponse.model_validate(plot) for plot in plots]
 
 
 @router.get("/{plot_id}", response_model=PlotResponse)
@@ -74,7 +74,7 @@ async def get_plot(
     if not plot:
         raise HTTPException(status_code=404, detail="Plot not found")
     
-    return PlotResponse.from_orm(plot)
+    return PlotResponse.model_validate(plot)
 
 
 @router.post("/", response_model=PlotResponse)
@@ -88,7 +88,7 @@ async def create_plot(
     await db.commit()
     await db.refresh(plot)
     
-    return PlotResponse.from_orm(plot)
+    return PlotResponse.model_validate(plot)
 
 
 @router.put("/{plot_id}", response_model=PlotResponse)
@@ -112,7 +112,7 @@ async def update_plot(
     await db.commit()
     await db.refresh(plot)
     
-    return PlotResponse.from_orm(plot)
+    return PlotResponse.model_validate(plot)
 
 
 @router.delete("/{plot_id}")
@@ -145,7 +145,7 @@ async def get_subplots(
     result = await db.execute(query)
     subplots = result.scalars().all()
     
-    return [PlotResponse.from_orm(subplot) for subplot in subplots]
+    return [PlotResponse.model_validate(subplot) for subplot in subplots]
 
 
 @router.get("/{plot_id}/timeline")
