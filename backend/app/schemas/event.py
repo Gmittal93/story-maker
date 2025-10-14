@@ -1,82 +1,68 @@
-from pydantic import BaseModel, Field
-from typing import List, Optional
+"""
+Event Pydantic schemas
+"""
+
+from pydantic import BaseModel, Field, validator
+from typing import List, Optional, Dict, Any
 from datetime import datetime
-from enum import Enum
 import uuid
 
 
-class EventType(str, Enum):
-    EVENT = "event"
-    CHARACTER_BIRTH = "character-birth"
-    CHARACTER_DEATH = "character-death"
-    PLOT_MILESTONE = "plot-milestone"
-    WORLD_EVENT = "world-event"
-
-
-class TemporalConfidence(str, Enum):
-    EXACT = "exact"
-    INFERRED = "inferred"
-    AMBIGUOUS = "ambiguous"
-    RELATIVE = "relative"
-
-
 class EventBase(BaseModel):
+    """Base event schema"""
     title: str = Field(..., min_length=1, max_length=255)
     summary: Optional[str] = None
     description: Optional[str] = None
-    event_type: EventType = EventType.EVENT
-    absolute_date: Optional[datetime] = None
-    relative_date: Optional[str] = None
-    time_confidence: TemporalConfidence = TemporalConfidence.INFERRED
+    event_time: Optional[datetime] = None
+    relative_time: Optional[str] = None
+    time_confidence: str = Field("inferred", regex="^(exact|inferred|ambiguous)$")
+    importance_score: float = Field(0.5, ge=0.0, le=1.0)
+    word_count: int = Field(0, ge=0)
     location_id: Optional[uuid.UUID] = None
     plot_id: Optional[uuid.UUID] = None
     chapter_id: Optional[uuid.UUID] = None
-    word_count: int = Field(0, ge=0)
-    importance_score: float = Field(0.0, ge=0.0, le=1.0)
-    tags: List[str] = Field(default_factory=list)
+    metadata: Optional[Dict[str, Any]] = Field(default_factory=dict)
 
 
 class EventCreate(EventBase):
+    """Event creation schema"""
     pass
 
 
 class EventUpdate(BaseModel):
+    """Event update schema"""
     title: Optional[str] = Field(None, min_length=1, max_length=255)
     summary: Optional[str] = None
     description: Optional[str] = None
-    event_type: Optional[EventType] = None
-    absolute_date: Optional[datetime] = None
-    relative_date: Optional[str] = None
-    time_confidence: Optional[TemporalConfidence] = None
+    event_time: Optional[datetime] = None
+    relative_time: Optional[str] = None
+    time_confidence: Optional[str] = Field(None, regex="^(exact|inferred|ambiguous)$")
+    importance_score: Optional[float] = Field(None, ge=0.0, le=1.0)
+    word_count: Optional[int] = Field(None, ge=0)
     location_id: Optional[uuid.UUID] = None
     plot_id: Optional[uuid.UUID] = None
     chapter_id: Optional[uuid.UUID] = None
-    word_count: Optional[int] = Field(None, ge=0)
-    importance_score: Optional[float] = Field(None, ge=0.0, le=1.0)
-    tags: Optional[List[str]] = None
+    metadata: Optional[Dict[str, Any]] = None
 
 
 class EventResponse(EventBase):
+    """Event response schema"""
     id: uuid.UUID
     created_at: datetime
     updated_at: datetime
-
+    created_by: Optional[uuid.UUID] = None
+    
     class Config:
         from_attributes = True
 
 
-class EventParticipantBase(BaseModel):
+class EventParticipantCreate(BaseModel):
+    """Event participant creation schema"""
     character_id: uuid.UUID
     role: Optional[str] = None
     importance: float = Field(0.5, ge=0.0, le=1.0)
 
 
-class EventParticipantCreate(EventParticipantBase):
-    pass
-
-
-class EventParticipantResponse(EventParticipantBase):
-    event_id: uuid.UUID
-
-    class Config:
-        from_attributes = True
+class EventTagCreate(BaseModel):
+    """Event tag creation schema"""
+    tag: str = Field(..., min_length=1, max_length=100)

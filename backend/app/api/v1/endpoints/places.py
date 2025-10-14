@@ -1,6 +1,11 @@
+"""
+Place management endpoints
+"""
+
 from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy import select, and_, or_
+from sqlalchemy import select, and_, or_, desc
+from sqlalchemy.orm import selectinload
 from typing import List, Optional
 import uuid
 
@@ -15,18 +20,19 @@ router = APIRouter()
 async def get_places(
     skip: int = Query(0, ge=0),
     limit: int = Query(100, ge=1, le=1000),
-    category: Optional[str] = None,
     search: Optional[str] = None,
+    category: Optional[str] = None,
+    world_region: Optional[str] = None,
     db: AsyncSession = Depends(get_db)
 ):
-    """Get all places with optional filtering"""
-    stmt = select(Place)
-    
-    if category:
-        stmt = stmt.where(Place.category == category)
+    """Get all places with optional search and filtering"""
+    query = select(Place).options(
+        selectinload(Place.events),
+        selectinload(Place.map_markers)
+    )
     
     if search:
-        stmt = stmt.where(
+        query = query.where(
             or_(
                 Place.name.ilike(f"%{search}%"),
                 Place.description.ilike(f"%{search}%"),
@@ -34,11 +40,18 @@ async def get_places(
             )
         )
     
-    stmt = stmt.offset(skip).limit(limit)
-    result = await db.execute(stmt)
+    if category:
+        query = query.where(Place.category == category)
+    
+    if world_region:
+        query = query.where(Place.world_region == world_region)
+    
+    query = query.offset(skip).limit(limit).order_by(Place.name)
+    
+    result = await db.execute(query)
     places = result.scalars().all()
     
-    return places
+    return [PlaceResponse.from_orm(place) for place in places]
 
 
 @router.get("/{place_id}", response_model=PlaceResponse)
@@ -47,52 +60,56 @@ async def get_place(
     db: AsyncSession = Depends(get_db)
 ):
     """Get a specific place by ID"""
-    stmt = select(Place).where(Place.id == place_id)
-    result = await db.execute(stmt)
+    query = select(Place).options(
+        selectinload(Place.events),
+        selectinload(Place.map_markers)
+    ).where(Place.id == place_id)
+    
+    result = await db.execute(query)
     place = result.scalar_one_or_none()
     
     if not place:
         raise HTTPException(status_code=404, detail="Place not found")
     
-    return place
+    return PlaceResponse.from_orm(place)
 
 
 @router.post("/", response_model=PlaceResponse)
 async def create_place(
-    place: PlaceCreate,
+    place_data: PlaceCreate,
     db: AsyncSession = Depends(get_db)
 ):
     """Create a new place"""
-    db_place = Place(**place.dict())
-    db.add(db_place)
+    place = Place(**place_data.dict())
+    db.add(place)
     await db.commit()
-    await db.refresh(db_place)
+    await db.refresh(place)
     
-    return db_place
+    return PlaceResponse.from_orm(place)
 
 
 @router.put("/{place_id}", response_model=PlaceResponse)
 async def update_place(
     place_id: uuid.UUID,
-    place: PlaceUpdate,
+    place_data: PlaceUpdate,
     db: AsyncSession = Depends(get_db)
 ):
     """Update a place"""
-    stmt = select(Place).where(Place.id == place_id)
-    result = await db.execute(stmt)
-    db_place = result.scalar_one_or_none()
+    query = select(Place).where(Place.id == place_id)
+    result = await db.execute(query)
+    place = result.scalar_one_or_none()
     
-    if not db_place:
+    if not place:
         raise HTTPException(status_code=404, detail="Place not found")
     
-    update_data = place.dict(exclude_unset=True)
+    update_data = place_data.dict(exclude_unset=True)
     for field, value in update_data.items():
-        setattr(db_place, field, value)
+        setattr(place, field, value)
     
     await db.commit()
-    await db.refresh(db_place)
+    await db.refresh(place)
     
-    return db_place
+    return PlaceResponse.from_orm(place)
 
 
 @router.delete("/{place_id}")
@@ -101,8 +118,8 @@ async def delete_place(
     db: AsyncSession = Depends(get_db)
 ):
     """Delete a place"""
-    stmt = select(Place).where(Place.id == place_id)
-    result = await db.execute(stmt)
+    query = select(Place).where(Place.id == place_id)
+    result = await db.execute(query)
     place = result.scalar_one_or_none()
     
     if not place:
@@ -112,3 +129,29 @@ async def delete_place(
     await db.commit()
     
     return {"message": "Place deleted successfully"}
+
+
+@router.get("/categories/list")
+async def get_place_categories(
+    db: AsyncSession = Depends(get_db)
+):
+    """Get all unique place categories"""
+    query = select(Place.category).distinct().where(Place.category.isnot(None))
+    
+    result = await db.execute(query)
+    categories = [row[0] for row in result.fetchall()]
+    
+    return {"categories": categories}
+
+
+@router.get("/regions/list")
+async def get_world_regions(
+    db: AsyncSession = Depends(get_db)
+):
+    """Get all unique world regions"""
+    query = select(Place.world_region).distinct().where(Place.world_region.isnot(None))
+    
+    result = await db.execute(query)
+    regions = [row[0] for row in result.fetchall()]
+    
+    return {"regions": regions}

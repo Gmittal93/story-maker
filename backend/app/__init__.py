@@ -1,1 +1,1 @@
-# Story Management App Backend
+# Story Architect App
