@@ -1,6 +1,11 @@
+"""
+Plot management endpoints
+"""
+
 from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy import select, and_, or_
+from sqlalchemy import select, and_, or_, desc
+from sqlalchemy.orm import selectinload
 from typing import List, Optional
 import uuid
 
@@ -15,29 +20,39 @@ router = APIRouter()
 async def get_plots(
     skip: int = Query(0, ge=0),
     limit: int = Query(100, ge=1, le=1000),
-    status: Optional[str] = None,
     search: Optional[str] = None,
+    status: Optional[str] = None,
+    parent_plot_id: Optional[uuid.UUID] = None,
     db: AsyncSession = Depends(get_db)
 ):
-    """Get all plots with optional filtering"""
-    stmt = select(Plot)
-    
-    if status:
-        stmt = stmt.where(Plot.status == status)
+    """Get all plots with optional search and filtering"""
+    query = select(Plot).options(
+        selectinload(Plot.sub_plots),
+        selectinload(Plot.parent_plot),
+        selectinload(Plot.chapters),
+        selectinload(Plot.events)
+    )
     
     if search:
-        stmt = stmt.where(
+        query = query.where(
             or_(
                 Plot.title.ilike(f"%{search}%"),
                 Plot.description.ilike(f"%{search}%")
             )
         )
     
-    stmt = stmt.offset(skip).limit(limit)
-    result = await db.execute(stmt)
+    if status:
+        query = query.where(Plot.status == status)
+    
+    if parent_plot_id:
+        query = query.where(Plot.parent_plot_id == parent_plot_id)
+    
+    query = query.offset(skip).limit(limit).order_by(Plot.created_at)
+    
+    result = await db.execute(query)
     plots = result.scalars().all()
     
-    return plots
+    return [PlotResponse.from_orm(plot) for plot in plots]
 
 
 @router.get("/{plot_id}", response_model=PlotResponse)
@@ -46,52 +61,58 @@ async def get_plot(
     db: AsyncSession = Depends(get_db)
 ):
     """Get a specific plot by ID"""
-    stmt = select(Plot).where(Plot.id == plot_id)
-    result = await db.execute(stmt)
+    query = select(Plot).options(
+        selectinload(Plot.sub_plots),
+        selectinload(Plot.parent_plot),
+        selectinload(Plot.chapters),
+        selectinload(Plot.events)
+    ).where(Plot.id == plot_id)
+    
+    result = await db.execute(query)
     plot = result.scalar_one_or_none()
     
     if not plot:
         raise HTTPException(status_code=404, detail="Plot not found")
     
-    return plot
+    return PlotResponse.from_orm(plot)
 
 
 @router.post("/", response_model=PlotResponse)
 async def create_plot(
-    plot: PlotCreate,
+    plot_data: PlotCreate,
     db: AsyncSession = Depends(get_db)
 ):
     """Create a new plot"""
-    db_plot = Plot(**plot.dict())
-    db.add(db_plot)
+    plot = Plot(**plot_data.dict())
+    db.add(plot)
     await db.commit()
-    await db.refresh(db_plot)
+    await db.refresh(plot)
     
-    return db_plot
+    return PlotResponse.from_orm(plot)
 
 
 @router.put("/{plot_id}", response_model=PlotResponse)
 async def update_plot(
     plot_id: uuid.UUID,
-    plot: PlotUpdate,
+    plot_data: PlotUpdate,
     db: AsyncSession = Depends(get_db)
 ):
     """Update a plot"""
-    stmt = select(Plot).where(Plot.id == plot_id)
-    result = await db.execute(stmt)
-    db_plot = result.scalar_one_or_none()
+    query = select(Plot).where(Plot.id == plot_id)
+    result = await db.execute(query)
+    plot = result.scalar_one_or_none()
     
-    if not db_plot:
+    if not plot:
         raise HTTPException(status_code=404, detail="Plot not found")
     
-    update_data = plot.dict(exclude_unset=True)
+    update_data = plot_data.dict(exclude_unset=True)
     for field, value in update_data.items():
-        setattr(db_plot, field, value)
+        setattr(plot, field, value)
     
     await db.commit()
-    await db.refresh(db_plot)
+    await db.refresh(plot)
     
-    return db_plot
+    return PlotResponse.from_orm(plot)
 
 
 @router.delete("/{plot_id}")
@@ -100,8 +121,8 @@ async def delete_plot(
     db: AsyncSession = Depends(get_db)
 ):
     """Delete a plot"""
-    stmt = select(Plot).where(Plot.id == plot_id)
-    result = await db.execute(stmt)
+    query = select(Plot).where(Plot.id == plot_id)
+    result = await db.execute(query)
     plot = result.scalar_one_or_none()
     
     if not plot:
@@ -111,3 +132,43 @@ async def delete_plot(
     await db.commit()
     
     return {"message": "Plot deleted successfully"}
+
+
+@router.get("/{plot_id}/subplots", response_model=List[PlotResponse])
+async def get_subplots(
+    plot_id: uuid.UUID,
+    db: AsyncSession = Depends(get_db)
+):
+    """Get all subplots for a plot"""
+    query = select(Plot).where(Plot.parent_plot_id == plot_id).order_by(Plot.created_at)
+    
+    result = await db.execute(query)
+    subplots = result.scalars().all()
+    
+    return [PlotResponse.from_orm(subplot) for subplot in subplots]
+
+
+@router.get("/{plot_id}/timeline")
+async def get_plot_timeline(
+    plot_id: uuid.UUID,
+    db: AsyncSession = Depends(get_db)
+):
+    """Get timeline data for a plot"""
+    # Get all events for this plot
+    from app.models.event import Event
+    query = select(Event).where(Event.plot_id == plot_id).order_by(Event.event_time)
+    
+    result = await db.execute(query)
+    events = result.scalars().all()
+    
+    # Get all chapters for this plot
+    from app.models.chapter import Chapter
+    query = select(Chapter).where(Chapter.plot_id == plot_id).order_by(Chapter.order_index)
+    
+    result = await db.execute(query)
+    chapters = result.scalars().all()
+    
+    return {
+        "events": [event.to_dict() for event in events],
+        "chapters": [chapter.to_dict() for chapter in chapters]
+    }
